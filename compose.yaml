@@ -1,0 +1,96 @@
+services:
+
+  # 1. ฐานข้อมูล (Database)
+  db-server:
+    image: mariadb:10.6
+    container_name: ${MY_USERNAME}-db
+    restart: always
+    environment:
+      MARIADB_DATABASE: ${DB_NAME}
+      MARIADB_USER: app_user
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_root_pass
+      MARIADB_PASSWORD_FILE: /run/secrets/db_user_pass
+    networks:
+      - backend-zone
+    volumes:
+      - db-storage:/var/lib/mysql
+    secrets:
+      - db_root_pass
+      - db_user_pass
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # 2. ส่วนประมวลผล (Backend)
+  backend-php:
+    build: .
+    container_name: ${MY_USERNAME}-php
+    restart: always
+    environment:
+      DB_NAME: ${DB_NAME}
+    volumes:
+      - ./src:/var/www/html
+    networks:
+      - backend-zone
+    secrets:
+      - db_user_pass
+    depends_on:
+      db-server:
+        condition: service_healthy
+
+  # 3. ส่วนรับงานหน้าบ้าน (Web Proxy)
+  web-proxy:
+    image: nginx:latest
+    container_name: ${MY_USERNAME}-web
+    restart: always
+    ports:
+      - "${HTTP_PORT}:80"
+    volumes:
+      - ./src:/var/www/html:ro
+      - ./nginx/my-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - frontend-zone
+      - backend-zone
+    depends_on:
+      - backend-php
+
+  # 4. ส่วนจัดการฐานข้อมูล (phpMyAdmin)
+  db-management:
+    image: phpmyadmin:latest
+    container_name: ${MY_USERNAME}-pma
+    restart: always
+    environment:
+      PMA_HOST: db-server
+      PMA_PASSWORD_FILE: /run/secrets/db_user_pass
+    ports:
+      - "${PMA_PORT}:80"
+    networks:
+      - frontend-zone
+      - backend-zone
+    depends_on:
+      db-server:
+        condition: service_healthy
+    secrets:
+      - db_user_pass
+
+# --------------------------------------------------
+# ส่วนประกาศทรัพยากรส่วนกลาง (Top-level Elements)
+# --------------------------------------------------
+
+networks:
+  frontend-zone:
+    driver: bridge
+  backend-zone:
+    driver: bridge
+
+volumes:
+  db-storage:
+
+secrets:
+  db_root_pass:
+    file: ./secret/.db_root_pass.txt
+  db_user_pass:
+    file: ./secret/.db_user_pass.txt
